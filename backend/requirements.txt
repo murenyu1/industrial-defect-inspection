@@ -1,0 +1,26 @@
+# 后端运行时依赖（CPU）。训练依赖不在此文件——训练只在 Kaggle/Colab Notebook 中。
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+python-multipart
+onnxruntime
+celery
+redis
+sqlalchemy
+httpx
+pillow
+numpy
+opencv-python-headless
+python-dotenv
+reportlab
+
+# --- weak 弱监督服务（集成阶段按需安装，CPU 版 torch）---
+# torch --index-url https://download.pytorch.org/whl/cpu
+# transformers
+# timm
+# MobileSAM 权重单独下载，不随仓库分发
+
+# --- 开发与验证 ---
+pytest
+ruff

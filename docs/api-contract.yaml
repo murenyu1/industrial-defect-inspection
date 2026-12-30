@@ -1,0 +1,276 @@
+openapi: 3.1.0
+info:
+  title: 工业表面缺陷智能检测系统 API
+  version: 0.1.0-draft
+  description: >
+    前后端唯一事实源。改接口先改本文件，再写实现。
+    所有图片上传为 multipart/form-data；推理在 CPU 上执行。
+    v0.1 为占位契约，阶段 1 结束前四人评审定稿。
+servers:
+  - url: http://localhost:8000
+    description: 本地开发
+
+paths:
+  /api/health:
+    get:
+      summary: 健康检查 / 各模型权重是否就绪
+      responses:
+        '200':
+          description: 服务状态
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  models:
+                    type: object
+                    properties:
+                      yolov8n: { type: boolean, example: true }
+                      yolov11n: { type: boolean, example: true }
+                      efficientad: { type: boolean, example: false }
+                      vlm: { type: boolean, example: true }
+
+  /api/detect:
+    post:
+      summary: 单图检测（同步，演示用）——融合路由：YOLO → 异常复核 → VLM 报告
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, format: binary }
+                detector:
+                  type: string
+                  enum: [yolov8n, yolov11n]
+                  default: yolov8n
+                enable_anomaly: { type: boolean, default: true }
+                enable_vlm: { type: boolean, default: true }
+                conf_threshold: { type: number, format: float, default: 0.45 }
+      responses:
+        '200':
+          description: 检测结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DetectionResult'
+
+  /api/tasks/batch:
+    post:
+      summary: 批量检测（异步，返回任务 id，Celery 执行）
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [images]
+              properties:
+                images:
+                  type: array
+                  items: { type: string, format: binary }
+                detector: { type: string, enum: [yolov8n, yolov11n], default: yolov8n }
+      responses:
+        '202':
+          description: 任务已创建
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  task_id: { type: string, format: uuid }
+
+  /api/tasks/{task_id}:
+    get:
+      summary: 查询批量任务状态与结果
+      parameters:
+        - { name: task_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: 任务状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchTask'
+
+  /api/anomaly:
+    post:
+      summary: 单图无监督异常分析（EfficientAD），返回异常分数与热力图
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image, category]
+              properties:
+                image: { type: string, format: binary }
+                category: { type: string, example: bottle }
+      responses:
+        '200':
+          description: 异常分析结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnomalyResult'
+
+  /api/weak/pseudo-label:
+    post:
+      summary: 弱监督伪标注（视觉大模型 qwen3-vl 定位候选框，未配置/失败降级 mock；批量 CLIP+Grad-CAM+MobileSAM 在 Kaggle notebook）
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [image]
+              properties:
+                image: { type: string, format: binary }
+      responses:
+        '200':
+          description: 候选标注
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  image_id: { type: string, description: 图片标识，审核时回传 }
+                  candidates:
+                    type: array
+                    items: { $ref: '#/components/schemas/BBox' }
+
+  /api/weak/review:
+    post:
+      summary: 提交人工审核结果（通过/修改/驳回），通过样本回灌数据集
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [image_id, decision]
+              properties:
+                image_id: { type: string }
+                decision: { type: string, enum: [approved, modified, rejected] }
+                boxes:
+                  type: array
+                  items: { $ref: '#/components/schemas/BBox' }
+      responses:
+        '200': { description: 已记录 }
+
+  /api/weak/reviews:
+    get:
+      summary: 伪标注审核审计历史（从 pseudo_review.jsonl 读，最新在前），用于回灌记录追溯
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, default: 50 } }
+      responses:
+        '200':
+          description: 审核记录列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        image_id: { type: string }
+                        decision: { type: string, enum: [approved, modified, rejected] }
+                        ts: { type: string }
+                        boxes:
+                          type: array
+                          items: { $ref: '#/components/schemas/BBox' }
+
+  /api/reports:
+    get:
+      summary: 历史报告列表
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, default: 20 } }
+      responses:
+        '200': { description: 分页报告列表 }
+
+  /api/reports/{report_id}:
+    get:
+      summary: 报告详情（含 VLM 文字结论）
+      parameters:
+        - { name: report_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: 报告详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+
+  /api/reports/{report_id}/export:
+    post:
+      summary: 导出 PDF 报告（缺陷截图 + VLM 结论）
+      parameters:
+        - { name: report_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: PDF 文件
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+
+components:
+  schemas:
+    BBox:
+      type: object
+      properties:
+        x1: { type: number, format: float }
+        y1: { type: number, format: float }
+        x2: { type: number, format: float }
+        y2: { type: number, format: float }
+        label: { type: string, example: inclusion }
+        confidence: { type: number, format: float }
+        source: { type: string, enum: [yolo, pseudo], description: 检测来源 }
+    AnomalyResult:
+      type: object
+      properties:
+        score: { type: number, format: float, description: 图像级异常分数 0~1 }
+        is_anomaly: { type: boolean }
+        heatmap_url: { type: string, description: 热力图叠加图下载地址 }
+    DetectionResult:
+      type: object
+      properties:
+        image_id: { type: string }
+        route:
+          type: string
+          enum: [known_defect, unknown_defect, normal]
+          description: 融合路由判定：已知缺陷 / 疑似未知缺陷 / 正常
+        boxes:
+          type: array
+          items: { $ref: '#/components/schemas/BBox' }
+        anomaly: { $ref: '#/components/schemas/AnomalyResult' }
+        report: { $ref: '#/components/schemas/Report' }
+        latency_ms:
+          type: object
+          properties:
+            detection: { type: number }
+            anomaly: { type: number }
+            vlm: { type: number }
+    BatchTask:
+      type: object
+      properties:
+        task_id: { type: string, format: uuid }
+        status: { type: string, enum: [pending, running, succeeded, failed] }
+        progress: { type: number, format: float, description: 0~1 }
+        total: { type: integer }
+        finished: { type: integer }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/DetectionResult' }
+    Report:
+      type: object
+      properties:
+        id: { type: string }
+        summary: { type: string, description: VLM 生成的缺陷描述 }
+        severity: { type: string, enum: [none, minor, moderate, severe] }
+        suggestions:
+          type: array
+          items: { type: string }
+        vlm_status: { type: string, enum: [ok, failed], description: VLM 失败时主流程不阻断 }
+        created_at: { type: string, format: date-time }

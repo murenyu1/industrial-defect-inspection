@@ -1,0 +1,46 @@
+# ===== 密钥与环境 =====
+.env
+.env.*
+!.env.example
+
+# ===== 权重与数据（严禁入库）=====
+models/*.onnx
+models/*.pth
+models/*.pt
+models/*.bin
+models/*.meta.json
+!models/README.md
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+!data/README.md
+
+# ===== Python =====
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# ===== Node / 前端 =====
+node_modules/
+frontend/dist/
+npm-debug.log*
+
+# ===== 编辑器 / 系统 =====
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ===== 临时与 scratch =====
+reports/scratch/
+*.log
+uploads/
+# Kaggle API 拉取的临时产物（权重/zip/日志），不进 Git
+runtime/
+
